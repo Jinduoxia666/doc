@@ -371,6 +371,58 @@ async function handleApi(req, res, url) {
   return json(res, 404, { error: 'not found' })
 }
 
+// ---------- 在线编辑 ----------
+// 只挂在需要站点登录（或本机访问）的路由下；分享页是服务端单独渲染的静态 HTML，不含编辑入口，也调不到这个 API。
+// 线上站点跑在 mini-100，本机同步用 rsync --delete 覆盖它，所以网页保存时把文档路径和修改前的哈希
+// 记到 .web-edits.tsv（不参与同步），sync-mini.sh 推送前先按这份记录把网页改动拉回本机。
+const EDIT_LOG = path.join(ROOT, '.web-edits.tsv')
+const EDIT_TMP = path.join(ROOT, '.web-edits.tmp')
+const MAX_DOC_SIZE = 5 * 1024 * 1024
+const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex')
+
+function recordWebEdit(docPath, baseHash) {
+  let lines = []
+  try {
+    lines = fs.readFileSync(EDIT_LOG, 'utf-8').split('\n').filter(Boolean)
+  } catch {}
+  // 同一篇多次保存只保留第一次的基准哈希（即上次同步推送过来的版本）
+  if (lines.some((l) => l.split('\t')[0] === docPath)) return
+  lines.push(`${docPath}\t${baseHash}`)
+  fs.writeFileSync(EDIT_TMP, `${lines.join('\n')}\n`)
+  fs.renameSync(EDIT_TMP, EDIT_LOG)
+}
+
+async function handleEditApi(req, res, url) {
+  if (url.pathname.slice(BASE.length) !== '/__edit/api/doc') return json(res, 404, { error: 'not found' })
+  if (req.method === 'GET') {
+    const docPath = url.searchParams.get('path')
+    const abs = resolveDoc(docPath)
+    if (!abs) return json(res, 404, { error: '文档不存在' })
+    const buf = fs.readFileSync(abs)
+    return json(res, 200, { path: docPath, content: buf.toString('utf-8'), hash: sha256(buf) })
+  }
+  if (req.method !== 'PUT') return json(res, 405, { error: 'method not allowed' })
+  // 只收 JSON：普通表单无法跨站构造，配合 SameSite=Lax 防 CSRF
+  if (!(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, { error: '需要 JSON' })
+  const raw = await readBody(req, MAX_DOC_SIZE + 1e4)
+  const { path: docPath, content, hash } = JSON.parse(raw || '{}')
+  const abs = resolveDoc(docPath)
+  if (!abs) return json(res, 404, { error: '文档不存在' })
+  if (typeof content !== 'string' || Buffer.byteLength(content) > MAX_DOC_SIZE) return json(res, 400, { error: '内容无效或过大' })
+  const current = fs.readFileSync(abs)
+  const currentHash = sha256(current)
+  // 打开编辑器后文件被别处改过（同步、另一个标签页），拒绝覆盖
+  if (hash !== currentHash) return json(res, 409, { error: '文档已被其他地方修改，请复制你的改动后重新打开编辑器', hash: currentHash })
+  const next = Buffer.from(content, 'utf-8')
+  const nextHash = sha256(next)
+  if (nextHash === currentHash) return json(res, 200, { path: docPath, hash: nextHash, changed: false })
+  // 先写到 docs 外再改名，避免写一半被 VitePress 读到
+  fs.writeFileSync(EDIT_TMP, next)
+  fs.renameSync(EDIT_TMP, abs)
+  recordWebEdit(docPath, currentHash)
+  return json(res, 200, { path: docPath, hash: nextHash, changed: true })
+}
+
 async function handleShare(req, res, id) {
   const data = load()
   const share = findById(data, id)
@@ -489,6 +541,7 @@ async function middleware(req, res, next) {
     }
 
     if (pathname.startsWith('/__share/api/')) return await handleApi(req, res, url)
+    if (pathname.startsWith('/__edit/api/')) return await handleEditApi(req, res, url)
     if (pathname === '/__logout') return send(res, 303, '', { Location: `${BASE}/` })
     next()
   } catch (e) {

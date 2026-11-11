@@ -20,13 +20,51 @@ case "${1:-}" in
   *) echo '用法: bash scripts/sync-mini.sh [--dry-run]' >&2; exit 1 ;;
 esac
 
+SSH=(/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=10 -o ServerAliveCountMax=2)
+REMOTE_ROOT=/Users/jdx/code/www/doc
+
+# 先把网页上在线编辑过的文档拉回本机，否则下面的推送会覆盖掉。
+# mini-100 每次网页保存会在 .web-edits.tsv 记一行「路径<TAB>修改前哈希」：
+#   本机文件仍是修改前的版本 → 用网页版本覆盖本机
+#   本机也改过（冲突）→ 本机优先，网页版本另存到 .web-edits/conflicts/ 供手动合并
+pending=$("${SSH[@]}" mini-100 "cat $REMOTE_ROOT/.web-edits.tsv 2>/dev/null || true")
+if [[ -n "$pending" ]]; then
+  if [[ "${1:-}" == --dry-run ]]; then
+    echo '待拉回的网页编辑：'
+    printf '%s\n' "$pending" | cut -f1
+  else
+    remote_file=$(mktemp)
+    while IFS=$'\t' read -r doc base; do
+      [[ -n "$doc" && "$doc" == *.md && "$doc" != *..* ]] || continue
+      "${SSH[@]}" -n mini-100 "cat $REMOTE_ROOT/docs/$(printf '%q' "$doc")" >"$remote_file" || continue
+      remote_hash=$(shasum -a 256 "$remote_file" | cut -d' ' -f1)
+      local_hash=$( [[ -f "docs/$doc" ]] && shasum -a 256 "docs/$doc" | cut -d' ' -f1 || true)
+      if [[ "$local_hash" == "$remote_hash" ]]; then
+        :
+      elif [[ "$local_hash" == "$base" ]]; then
+        cp "$remote_file" "docs/$doc"
+        echo "已拉回网页编辑：$doc"
+      else
+        conflict=".web-edits/conflicts/${doc//\//__}.$(date +%Y%m%d-%H%M%S).md"
+        mkdir -p .web-edits/conflicts
+        cp "$remote_file" "$conflict"
+        echo "冲突：$doc 本机和网页都改过，保留本机版本，网页版本另存为 $conflict" >&2
+      fi
+    done <<<"$pending"
+    rm -f "$remote_file"
+    # 只删掉已处理的记录，处理期间新的网页保存会留到下次
+    printf '%s\n' "$pending" | "${SSH[@]}" mini-100 "cd $REMOTE_ROOT && [ -f .web-edits.tsv ] && grep -vxFf /dev/stdin .web-edits.tsv >.web-edits.tsv.new; mv -f .web-edits.tsv.new .web-edits.tsv 2>/dev/null; [ -s .web-edits.tsv ] || rm -f .web-edits.tsv"
+  fi
+fi
+
 /usr/bin/rsync "${args[@]}" \
-  -e '/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=10 -o ServerAliveCountMax=2' \
+  -e "${SSH[*]}" \
   --exclude='/.git/' --exclude='/node_modules/' --exclude='/.pm2/' \
   --exclude='.DS_Store' --exclude='/docs/.vitepress/cache/' \
   --exclude='/docs/.vitepress/dist/' --exclude='/docs/.vitepress/.temp/' \
   --exclude='*.timestamp-*.mjs' \
   --exclude='/.auth.json' --exclude='/.shares.json*' \
+  --exclude='/.web-edits.tsv*' --exclude='/.web-edits.tmp' --exclude='/.web-edits/' \
   ./ mini-100:/Users/jdx/code/www/doc/ >"$changes"
 cat "$changes"
 if [[ "${1:-}" == --dry-run ]]; then exit 0; fi

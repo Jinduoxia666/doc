@@ -21,3 +21,8 @@ docs/public/*
 !docs/public/favicon.ico
 !docs/public/favicon.svg
 !docs/public/apple-touch-icon.png
+
+# 网页在线编辑的待回传记录（只在 mini-100 上产生，见 sync-mini.sh）
+.web-edits.tsv
+.web-edits.tmp
+.web-edits/

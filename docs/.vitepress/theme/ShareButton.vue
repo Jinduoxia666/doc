@@ -111,7 +111,7 @@ watch(() => page.value.relativePath, () => {
 </template>
 
 <style scoped>
-.share { position: relative; display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.share { position: relative; }
 button { font-family: inherit; cursor: pointer; }
 .share-toggle {
   display: inline-flex;

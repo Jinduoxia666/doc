@@ -1,4 +1,5 @@
 import DefaultTheme from 'vitepress/theme'
+import EditButton from './EditButton.vue'
 import { h } from 'vue'
 import LogoutButton from './LogoutButton.vue'
 import Mermaid from './Mermaid.vue'
@@ -12,7 +13,7 @@ export default {
   },
   Layout: () =>
     h(DefaultTheme.Layout, null, {
-      'doc-before': () => h(ShareButton),
+      'doc-before': () => h('div', { class: 'doc-actions' }, [h(EditButton), h(ShareButton)]),
       'nav-bar-content-after': () => h(LogoutButton),
     }),
 }

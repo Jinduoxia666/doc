@@ -350,3 +350,8 @@
   outline: 2px solid var(--vp-c-brand-1);
   outline-offset: 1px;
 }
+
+/* 文档顶部的「编辑」「分享」按钮 */
+.doc-actions { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
+/* 编辑器打开时锁住背景滚动 */
+html.doc-editing { overflow: hidden; }
