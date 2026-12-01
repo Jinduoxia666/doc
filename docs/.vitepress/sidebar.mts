@@ -27,12 +27,6 @@ function readTitle(file: string): string {
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-// 侧边栏标题单行省略，下方显示创建日期（见 theme/style.css），悬停时用 title 显示完整标题
-function itemText(title: string, date: string): string {
-  const t = escapeHtml(title)
-  return `<span class="sb-title" title="${t}">${t}</span><span class="sb-date">${date}</span>`
-}
-
 // 文档创建时间（毫秒）：frontmatter date > git 首次提交时间 > 文件创建时间
 // 一次 git log 拿到所有文件的首次提交时间；重命名的文件沿用原文件的时间
 function gitCreatedTimes(): Map<string, number> {
@@ -110,7 +104,8 @@ function byMonth(dir: string, urlBase: string, gitTimes: Map<string, number>): a
       g = { text: month, collapsed: groups.length > 0, items: [] }
       groups.push(g)
     }
-    g.items.push({ text: itemText(readTitle(d.file), day), link: d.link })
+    const title = readTitle(d.file)
+    g.items.push({ text: title, docFooterText: escapeHtml(title), created: day, link: d.link })
   }
   return groups
 }

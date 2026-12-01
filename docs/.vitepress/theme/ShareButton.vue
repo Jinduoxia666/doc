@@ -143,9 +143,9 @@ button { font-family: inherit; cursor: pointer; }
 .btn { border: 1px solid var(--vp-c-border); background: transparent; color: var(--vp-c-text-2); }
 .btn:hover { color: var(--vp-c-brand-1); border-color: transparent; background: var(--vp-c-brand-soft); }
 .actions { flex-wrap: wrap; margin: 12px 0 0; }
-.primary { border: 0; padding: 0 14px; background: #a8dadc; color: #1a2332; }
-.primary:hover { background: #c5e8ea; }
-.primary:active { background: #206e6e; color: #f1faee; }
+.primary { border: 0; padding: 0 14px; background: var(--vp-button-brand-bg); color: var(--vp-button-brand-text); }
+.primary:hover { background: var(--vp-button-brand-hover-bg); color: var(--vp-button-brand-hover-text); }
+.primary:active { background: var(--vp-button-brand-bg); color: var(--vp-button-brand-text); }
 .danger:hover { color: var(--vp-c-danger-1); border-color: transparent; background: var(--vp-c-danger-soft); }
 .muted { flex: 1; color: var(--vp-c-text-2); }
 .hint { margin: 0 0 12px; color: var(--vp-c-text-2); }

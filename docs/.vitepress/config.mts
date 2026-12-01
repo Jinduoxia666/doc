@@ -1,7 +1,9 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import type { Plugin } from 'vite'
 import { defineConfig } from 'vitepress'
 import { buildNav, buildSidebar, sections } from './sidebar.mts'
+import { readingMarkdown } from './reading-markdown.mjs'
 import { BASE, sharePlugin } from './share.mjs'
 
 // dev 和 preview 固定同一端口，nginx 只需反代到 http://localhost:7788
@@ -56,6 +58,12 @@ export default defineConfig({
   description: '个人开发文档库',
   cleanUrls: true,
   lastUpdated: true,
+  transformPageData(page) {
+    if (page.lastUpdated || page.isNotFound) return
+    const source = path.resolve(__dirname, '..', page.relativePath)
+    const stat = fs.statSync(source, { throwIfNoEntry: false })
+    if (stat) page.lastUpdated = stat.mtimeMs
+  },
 
   head: [
     // head 里的路径 VitePress 不会自动加 base
@@ -64,22 +72,10 @@ export default defineConfig({
     ['link', { rel: 'apple-touch-icon', href: `${BASE}/apple-touch-icon.png` }],
   ],
 
-  // ```mermaid 代码块交给 theme/Mermaid.vue 在浏览器端渲染
-  markdown: {
-    config(md) {
-      const fence = md.renderer.rules.fence!
-      md.renderer.rules.fence = (tokens, idx, options, env, self) => {
-        const token = tokens[idx]
-        if (token.info.trim() === 'mermaid') {
-          return `<Mermaid code="${encodeURIComponent(token.content)}" />`
-        }
-        return fence(tokens, idx, options, env, self)
-      }
-    },
-  },
+  markdown: { config: readingMarkdown },
 
   themeConfig: {
-    logo: '/favicon.svg',
+    logo: '/document-mark.svg',
     nav: buildNav(),
     sidebar: buildSidebar(),
     outline: { level: [2, 3], label: '本页目录' },
@@ -104,6 +100,9 @@ export default defineConfig({
   },
 
   vite: {
+    resolve: {
+      alias: [{ find: /^\.\/VPSidebarGroup\.vue$/, replacement: path.resolve(__dirname, 'theme/DocumentShelf.vue') }],
+    },
     // 经 nginx 反代访问时 Host 是公网域名，需放行；可改成具体域名如 ['doc.example.com']
     // 监听所有网卡供外部 nginx 反代；非本机请求只能访问分享页（见 share.mjs）
     server: { host: '0.0.0.0', port: PORT, strictPort: true, allowedHosts: true },

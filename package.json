@@ -19,6 +19,7 @@
     "sync:install": "bash scripts/install-sync-hooks.sh"
   },
   "devDependencies": {
+    "diff": "^8.0.4",
     "mermaid": "^12.2.0",
     "pm2": "^7.1.1",
     "vitepress": "^1.6.4"

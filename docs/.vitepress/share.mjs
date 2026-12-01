@@ -6,6 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { listHistory, readVersion, saveWithHistory } from './history.mjs'
+import { readingMarkdown } from './reading-markdown.mjs'
 import { createMarkdownRenderer } from 'vitepress'
 import { SESSION_COOKIE, checkPassword, clearSessionCookie, hasPassword, isLoggedIn, sessionCookie } from './auth.mjs'
 
@@ -126,7 +128,7 @@ function tooManyFails(key) {
 
 let mdPromise
 function renderer() {
-  mdPromise ??= createMarkdownRenderer(DOCS, {}, `${BASE}/`)
+  mdPromise ??= createMarkdownRenderer(DOCS, { config: readingMarkdown }, `${BASE}/`)
   return mdPromise
 }
 
@@ -150,12 +152,14 @@ function inlineImages(html) {
   })
 }
 
-// 从渲染结果里取 h2 / h3 生成本页目录（标题文本已是转义后的 HTML）
-function buildToc(html) {
+// 按页面设置的标题范围生成本页目录（标题文本已是转义后的 HTML）
+function buildToc(html, [first, last] = [2, 3]) {
   const items = []
-  for (const m of html.matchAll(/<h([23]) id="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/g)) {
+  for (const m of html.matchAll(/<h([1-6]) id="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/g)) {
+    const level = Number(m[1])
+    if (level < first || level > last) continue
     const text = m[3].replace(/<a class="header-anchor"[\s\S]*?<\/a>/g, '').replace(/<[^>]+>/g, '').trim()
-    if (text) items.push({ level: Number(m[1]), id: m[2], text })
+    if (text) items.push({ level, id: m[2], text })
   }
   return items
 }
@@ -176,13 +180,17 @@ function restoreMermaid(html, blocks) {
 
 async function renderDoc(abs) {
   const raw = fs.readFileSync(abs, 'utf-8')
-  const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+  const frontmatter = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/)
+  const body = raw.slice(frontmatter?.[0].length || 0)
+  const range = frontmatter?.[1].match(/^outline:[ \t]*\[[ \t]*([1-6])[ \t]*,[ \t]*([1-6])[ \t]*\][ \t]*\r?$/m)
+  const outline = range && range[1] <= range[2] ? [Number(range[1]), Number(range[2])] : undefined
   const fmTitle = raw.match(/^---\r?\n[\s\S]*?^title:\s*['"]?(.+?)['"]?\s*$/m)?.[1]
   const title = fmTitle || body.match(/^#\s+(.+)$/m)?.[1]?.trim() || path.basename(abs, '.md')
   const md = await renderer()
   const { text, blocks } = extractMermaid(body)
   const html = restoreMermaid(inlineImages(md.render(text, { path: abs, relativePath: path.relative(DOCS, abs), cleanUrls: true })), blocks)
-  return { title, html, toc: buildToc(html), mermaid: blocks.length > 0 }
+  const updated = fs.statSync(abs).mtime.toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
+  return { title, html, updated, toc: buildToc(html, outline), mermaid: blocks.length > 0 }
 }
 
 function page(title, content) {
@@ -194,10 +202,62 @@ function page(title, content) {
 <meta name="robots" content="noindex, nofollow">
 <title>${esc(title)}</title>
 <link rel="icon" href="${BASE}/favicon.svg" type="image/svg+xml">
-<style>${CSS}</style>
+${readingPreferences()}
+<style>${fs.readFileSync(path.join(DOCS, '.vitepress/reading.css'), 'utf8')}\n${CSS}</style>
 </head>
 <body>${content}</body>
 </html>`
+}
+
+// 登录页和只读页共用纸面配色；在绘制前恢复与主站相同的偏好。
+function readingPreferences() {
+  return `<script>
+(() => {
+  const root = document.documentElement
+  const media = matchMedia('(prefers-color-scheme: dark)')
+  const themeKey = 'vitepress-theme-appearance'
+  const widthKey = 'dev-docs-notion-width'
+  function read(key) { try { return localStorage.getItem(key) } catch { return null } }
+  function save(key, value) { try { localStorage.setItem(key, value) } catch {} }
+  let theme = read(themeKey)
+  let wide = read(widthKey) === 'wide'
+  function apply() {
+    const dark = theme === 'dark' || (theme !== 'light' && media.matches)
+    const changed = root.classList.contains('dark') !== dark
+    root.classList.toggle('dark', dark)
+    root.classList.toggle('is-wide', wide)
+    const themeButton = document.getElementById('theme-toggle')
+    const widthButton = document.getElementById('width-toggle')
+    if (themeButton) themeButton.setAttribute('aria-label', dark ? '切换浅色模式' : '切换深色模式')
+    if (widthButton) {
+      widthButton.setAttribute('aria-pressed', String(wide))
+      widthButton.querySelector('span').textContent = wide ? '标准 708px' : '宽屏 50%'
+    }
+    if (changed) window.dispatchEvent(new Event('reading-theme-change'))
+  }
+  apply()
+  media.addEventListener('change', apply)
+  window.addEventListener('storage', event => {
+    if (event.key && event.key !== themeKey && event.key !== widthKey) return
+    theme = read(themeKey)
+    wide = read(widthKey) === 'wide'
+    apply()
+  })
+  document.addEventListener('DOMContentLoaded', () => {
+    apply()
+    document.getElementById('theme-toggle')?.addEventListener('click', () => {
+      theme = root.classList.contains('dark') ? 'light' : 'dark'
+      save(themeKey, theme)
+      apply()
+    })
+    document.getElementById('width-toggle')?.addEventListener('click', () => {
+      wide = !wide
+      save(widthKey, wide ? 'wide' : 'standard')
+      apply()
+    })
+  })
+})()
+</script>`
 }
 
 function loginPage(title, error) {
@@ -220,28 +280,39 @@ function loginPage(title, error) {
 function mermaidScript() {
   return `<script src="${BASE}/__share/mermaid.min.js"></script>
 <script>
-(async () => {
-  mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' })
-  let n = 0
-  for (const el of document.querySelectorAll('.mermaid-block[data-code]')) {
-    try {
-      el.innerHTML = (await mermaid.render('mermaid-' + n++, decodeURIComponent(el.dataset.code))).svg
-    } catch (e) {
-      el.textContent = String(e)
+(() => {
+  let rendering = 0
+  async function draw() {
+    const version = ++rendering
+    const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'default'
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme })
+    let n = 0
+    for (const el of document.querySelectorAll('.mermaid-block[data-code]')) {
+      try {
+        const result = await mermaid.render('mermaid-' + version + '-' + n++, decodeURIComponent(el.dataset.code))
+        if (version !== rendering) return
+        el.innerHTML = result.svg
+      } catch (e) {
+        if (version !== rendering) return
+        el.textContent = String(e)
+      }
     }
   }
+  draw()
+  window.addEventListener('reading-theme-change', draw)
 })()
 </script>`
 }
 
 function tocTree(items) {
   const root = []
-  let parent = null
+  const parents = []
   for (const item of items) {
-    if (item.level <= 2 || !parent) {
-      parent = { ...item, children: [] }
-      root.push(parent)
-    } else parent.children.push({ ...item, children: [] })
+    while (parents.length && parents.at(-1).level >= item.level) parents.pop()
+    const children = parents.at(-1)?.children ?? root
+    const node = { ...item, children: [] }
+    children.push(node)
+    parents.push(node)
   }
   return root
 }
@@ -251,25 +322,21 @@ function tocList(nodes, nested) {
   return `<ul class="${nested ? 'nested' : 'root'}">${lis}</ul>`
 }
 
-// 和站内 VPDocAsideOutline 一样：右侧 224px，当前标题有一根青色标记
 function outlineScript() {
   return `<script>
 (() => {
   const nav = document.querySelector('.toc')
   if (!nav) return
-  const marker = nav.querySelector('.outline-marker')
   const heads = [...nav.querySelectorAll('a.outline-link')].flatMap((a) => {
     const el = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)))
     return el ? [{ a, el }] : []
   })
   let prev = null
   const activate = (a) => {
-    if (prev) prev.classList.remove('active')
+    if (prev === a) return
+    if (prev) prev.removeAttribute('aria-current')
     prev = a
-    if (!a) { marker.style.opacity = '0'; return }
-    a.classList.add('active')
-    marker.style.top = (a.offsetTop + 39) + 'px'
-    marker.style.opacity = '1'
+    if (a) a.setAttribute('aria-current', 'location')
   }
   const tick = () => {
     const y = window.scrollY
@@ -278,7 +345,7 @@ function outlineScript() {
     if (atBottom) return activate(heads[heads.length - 1].a)
     let active = null
     for (const h of heads) {
-      if (h.el.getBoundingClientRect().top + y > y + 112 + 4) break
+      if (h.el.getBoundingClientRect().top > 72) break
       active = h.a
     }
     activate(active)
@@ -286,24 +353,44 @@ function outlineScript() {
   tick()
   window.addEventListener('scroll', tick, { passive: true })
   window.addEventListener('resize', tick)
+  document.querySelector('.toc-m').addEventListener('click', event => {
+    if (event.target.closest('a')) event.currentTarget.open = false
+  })
 })()
 </script>`
 }
 
-function docPage({ title, html, toc, mermaid }) {
+function docPage({ title, html, updated, toc, mermaid }) {
   const tree = tocTree(toc)
   const list = tocList(tree, false)
   const nav = toc.length >= 2
     ? `<details class="toc-m"><summary>本页目录</summary>${list}</details>`
     : ''
   const aside = toc.length >= 2
-    ? `<nav class="toc" aria-labelledby="doc-outline-aria-label"><div class="content"><div class="outline-marker"></div><div class="outline-title" id="doc-outline-aria-label">本页目录</div>${list}</div></nav>`
+    ? `<nav class="toc" aria-labelledby="doc-outline-aria-label"><div class="outline-title" id="doc-outline-aria-label">本页目录</div>${list}</nav>`
     : ''
+  // 保留 Markdown 的标题及首段导语，元信息放在它们之后；没有一级标题时补上文档标题。
+  if (!/<h1\b/.test(html)) html = `<h1>${esc(title)}</h1>\n${html}`
+  const intro = html.match(/^\s*<h1\b[^>]*>[\s\S]*?<\/h1>(?:\s*<p>[\s\S]*?<\/p>)?/)?.[0] || ''
+  const meta = `<div class="meta"><time datetime="${updated}">${icon('clock')} 更新于 ${updated}</time></div>`
+  const controls = `<div class="controls"><button type="button" id="width-toggle" title="切换正文宽度" aria-pressed="false">${icon('expand')}<span>宽屏 50%</span></button>
+<button type="button" id="theme-toggle" title="切换明暗主题" aria-label="切换深色模式">${icon('moon')}${icon('sun')}</button></div>`
   return page(
     title,
-    `<header class="bar"><img src="${BASE}/favicon.svg" alt="" width="24" height="24"><span>${esc(title)}</span><span class="tag">分享文档</span></header>
-<div class="layout"><main class="doc">${nav}${html}</main>${aside}</div>${toc.length >= 2 ? outlineScript() : ''}${mermaid ? mermaidScript() : ''}`,
+    `<header class="bar"><div class="brand">${icon('doc')}<strong>开发文档</strong><span class="tag">只读分享</span></div>${controls}</header>
+<div class="layout"><main class="doc">${intro}${meta}${nav}${html.slice(intro.length)}</main>${aside}</div>${toc.length >= 2 ? outlineScript() : ''}${mermaid ? mermaidScript() : ''}`,
   )
+}
+
+function icon(name) {
+  const paths = {
+    doc: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+    expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',
+  }
+  return `<svg class="icon ${name}-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`
 }
 
 // ---------- HTTP ----------
@@ -320,6 +407,7 @@ function json(res, status, data) {
 function readBody(req, limit = 1e5) {
   return new Promise((resolve, reject) => {
     let data = ''
+    req.setEncoding('utf8')
     req.on('data', (c) => {
       data += c
       if (data.length > limit) req.destroy()
@@ -393,7 +481,18 @@ function recordWebEdit(docPath, baseHash) {
 }
 
 async function handleEditApi(req, res, url) {
-  if (url.pathname.slice(BASE.length) !== '/__edit/api/doc') return json(res, 404, { error: 'not found' })
+  const route = url.pathname.slice(BASE.length)
+  if (route === '/__edit/api/history') {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' })
+    const abs = resolveDoc(url.searchParams.get('path'))
+    if (!abs) return json(res, 404, { error: '文档不存在' })
+    const docPath = path.relative(DOCS, abs)
+    const id = url.searchParams.get('version')
+    if (id === null) return json(res, 200, { versions: await listHistory(ROOT, docPath) })
+    const content = await readVersion(ROOT, docPath, id)
+    return content === null ? json(res, 404, { error: '版本不存在' }) : json(res, 200, { content })
+  }
+  if (route !== '/__edit/api/doc') return json(res, 404, { error: 'not found' })
   if (req.method === 'GET') {
     const docPath = url.searchParams.get('path')
     const abs = resolveDoc(docPath)
@@ -417,9 +516,12 @@ async function handleEditApi(req, res, url) {
   const nextHash = sha256(next)
   if (nextHash === currentHash) return json(res, 200, { path: docPath, hash: nextHash, changed: false })
   // 先写到 docs 外再改名，避免写一半被 VitePress 读到
-  fs.writeFileSync(EDIT_TMP, next)
-  fs.renameSync(EDIT_TMP, abs)
-  recordWebEdit(docPath, currentHash)
+  const relative = path.relative(DOCS, abs)
+  saveWithHistory(ROOT, relative, current, currentHash, next, nextHash, () => {
+    recordWebEdit(relative, currentHash)
+    fs.writeFileSync(EDIT_TMP, next)
+    fs.renameSync(EDIT_TMP, abs)
+  })
   return json(res, 200, { path: docPath, hash: nextHash, changed: true })
 }
 
@@ -559,67 +661,76 @@ export function sharePlugin() {
 }
 
 const CSS = `
-:root{--bg:#f1faee;--fg:#1a2332;--muted:#3a4a5c;--border:#d3e6e4;--soft:#e4f2ef;--brand:#1b6363;--code:#e4f2ef;--err:#b8272c}
-@media (prefers-color-scheme:dark){:root{--bg:#1a2332;--fg:#f1faee;--muted:#c5ddd8;--border:#34525a;--soft:#1e2a3a;--brand:#a8dadc;--code:#141c28;--err:#f66f81}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 "DejaVu Sans",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--reading-paper);color:var(--reading-ink);font:14px/1.6 var(--reading-font);-webkit-font-smoothing:antialiased}
+:focus-visible{outline:2px solid var(--reading-link);outline-offset:2px}
+button,input{color:inherit;font:inherit}
+button,summary{cursor:pointer}
+.icon{width:16px;height:16px;flex:none;vertical-align:middle}
 .login{max-width:360px;margin:18vh auto 0;padding:0 16px;text-align:center}
 .login h1{font-size:20px;margin:16px 0 4px}
-.muted{color:var(--muted);margin:0 0 24px}
+.muted{color:var(--reading-muted);margin:0 0 24px}
 .login form{display:flex;gap:8px}
-.login input{flex:1;min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--soft);color:var(--fg);font-size:15px}
-.login input:focus{outline:2px solid var(--brand);border-color:transparent}
-.login button{padding:0 16px;height:36px;border:0;border-radius:8px;background:#a8dadc;color:#1a2332;font-size:14px;font-weight:600;cursor:pointer}
-.login button:hover{background:#c5e8ea}
-.login button:active{background:#206e6e;color:#f1faee}
-.error{color:var(--err);margin-top:12px}
-.bar{position:sticky;top:0;display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border);background:var(--bg);font-weight:600;z-index:1}
-.bar .tag{margin-left:auto;font-size:12px;font-weight:600;color:var(--brand);border:0;border-radius:8px;padding:4px 10px;background:color-mix(in srgb,var(--brand) 16%,transparent);white-space:nowrap}
-.doc{max-width:clamp(750px,50vw,1152px);margin:0 auto;padding:32px 16px 96px;overflow-wrap:anywhere}
-.doc h1{font-size:30px;line-height:1.3;margin:8px 0 16px}
-.doc h2{font-size:23px;margin:40px 0 16px;padding-top:24px;border-top:1px solid var(--border)}
-.doc h3{font-size:19px;margin:28px 0 12px}
-.doc a{color:var(--brand)}
+.login input{flex:1;min-width:0;padding:10px 12px;border:1px solid var(--reading-line);border-radius:4px;background:var(--reading-surface)}
+.login button{padding:0 16px;border:0;border-radius:4px;background:var(--reading-ink);color:var(--reading-paper);font-weight:600}
+.error,.doc .unresolved{color:#eb5757}
+.bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:12px;height:48px;padding:0 24px;border-bottom:1px solid var(--reading-line);background:var(--reading-paper)}
+.brand,.controls,.controls button,.meta time{display:inline-flex;align-items:center;gap:8px}
+.tag{padding:4px 8px;border-radius:99px;background:var(--reading-hover);color:var(--reading-muted);font-size:12px;font-weight:500;line-height:1}
+.controls button{gap:6px;padding:5px 8px;border:0;border-radius:4px;background:transparent;color:var(--reading-muted);font-size:13px;font-weight:500}
+.controls button:hover,.controls button[aria-pressed=true]{background:var(--reading-hover);color:var(--reading-ink)}
+.sun-icon,.dark .moon-icon{display:none}
+.dark .sun-icon{display:inline}
+.layout{display:grid;grid-template-columns:minmax(0,var(--reading-width));justify-content:center;align-items:start;gap:48px;padding:48px 32px 96px}
+.layout:has(>.toc){grid-template-columns:minmax(0,var(--reading-width)) 200px}
+.doc{min-width:0;width:100%;overflow-wrap:anywhere}
+.doc h1,.doc h2,.doc h3,.doc h4{letter-spacing:-.01em}
+.doc h1{font-size:32px;line-height:1.2;font-weight:600;margin:4px 0 12px}
+.doc h1+p{font-size:16px;line-height:1.6;margin:0}
+.meta{margin-top:16px;padding-bottom:16px;border-bottom:1px solid var(--reading-line);color:var(--reading-muted);font-size:12px}
+.doc h2{font-size:24px;font-weight:600;line-height:1.3;margin:48px 0 12px}
+.doc h3{font-size:20px;font-weight:500;line-height:1.4;margin:32px 0 12px}
+.doc h4{font-size:17px;font-weight:550;margin:28px 0 8px}
+.doc a{color:var(--reading-link);text-underline-offset:2px}
 .doc .header-anchor{display:none}
-.doc table{display:block;overflow-x:auto;border-collapse:collapse;margin:16px 0}
-.doc th,.doc td{border:1px solid var(--border);padding:8px 14px;text-align:left;vertical-align:top}
-.doc th{background:var(--soft)}
-.doc tr:nth-child(2n) td{background:var(--soft)}
-.doc :not(pre)>code{background:var(--code);border-radius:4px;padding:2px 6px;font-size:.875em}
-.doc div[class*=language-]{position:relative;background:var(--code);border-radius:8px;margin:16px 0;overflow-x:auto}
+.doc :not(pre)>code{background:var(--reading-hover);border-radius:4px;padding:2px 5px;font-size:.875em}
+.doc div[class*=language-]{position:relative;overflow-x:auto;margin:16px 0;border-radius:4px;background:var(--reading-hover)}
 .doc div[class*=language-] .lang,.doc div[class*=language-] .copy{display:none}
-.doc pre{margin:0;padding:16px 20px;font-size:14px;line-height:1.6;background:transparent!important}
+.doc pre{margin:0;padding:16px;font-size:14px;line-height:1.6;background:transparent!important}
 .doc .shiki span{color:var(--shiki-light)}
-@media (prefers-color-scheme:dark){.doc .shiki span{color:var(--shiki-dark)}}
-.doc blockquote{margin:16px 0;padding:0 16px;border-left:3px solid var(--border);color:var(--muted)}
-.doc .custom-block{border-radius:8px;padding:12px 16px;margin:16px 0;background:var(--soft)}
+.dark .doc .shiki span{color:var(--shiki-dark)}
+.doc blockquote{margin:16px 0;padding:0 16px;border-left:3px solid var(--reading-line);color:var(--reading-muted)}
+.doc .custom-block{border-radius:4px;padding:12px 16px;margin:16px 0;background:var(--reading-hover)}
 .doc .custom-block-title{font-weight:600;margin:0}
 .doc img{max-width:100%}
 .doc .mermaid-block{margin:16px 0;overflow-x:auto;text-align:center}
-.doc .mermaid-block foreignObject p,.doc .mermaid-block foreignObject div,.doc .mermaid-block foreignObject span{margin:0;line-height:1.5}
-.doc [id]{scroll-margin-top:64px}
-.layout{max-width:none;margin:0}
-.toc{display:none}
-.toc .content{position:relative;border-left:1px solid var(--border);padding-left:16px;font-size:13px;font-weight:500}
-.toc .outline-marker{position:absolute;top:32px;left:-1px;z-index:0;opacity:0;width:2px;height:18px;border-radius:2px;background:var(--brand);transition:top .25s cubic-bezier(0,1,.5,1),opacity .25s}
-.toc .outline-title{line-height:32px;font-size:14px;font-weight:600;color:var(--fg)}
-.toc ul{list-style:none;margin:0;padding:0}
-.toc ul.root{position:relative;z-index:1}
-.toc ul.nested{padding:0 16px}
-.toc a.outline-link{display:block;line-height:32px;font-size:14px;font-weight:400;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-decoration:none;transition:color .5s}
-.toc a.outline-link:hover,.toc a.outline-link.active{color:var(--fg);transition:color .25s}
-.toc-m{margin:0 0 16px;padding:8px 14px;border:1px solid var(--border);border-radius:8px;font-size:14px}
-.toc-m summary{cursor:pointer;font-weight:600}
-.toc-m ul{list-style:none;margin:6px 0 0;padding:0}
-.toc-m li{margin:4px 0;line-height:1.5}
-.toc-m ul.nested{padding-left:14px}
-.toc-m a{color:var(--muted);text-decoration:none}
-.toc-m a:hover{color:var(--brand)}
-@media (min-width:1280px){
-.layout{padding:0}
-.doc{padding:32px 0 96px}
-.toc-m{display:none}
-.toc{display:block;position:fixed;top:112px;left:calc(100% - 256px);width:224px;max-height:calc(100vh - 144px);overflow:auto;scrollbar-width:none;margin:0;padding:0;border:0}
-.toc::-webkit-scrollbar{display:none}
+.doc .mermaid-block foreignObject :is(p,div,span){margin:0;line-height:1.5}
+.toc{position:sticky;top:72px;max-height:calc(100vh - 96px);overflow:auto;scrollbar-width:thin}
+.outline-title{margin:0 0 12px;padding-left:8px;font-size:12px;color:var(--reading-muted)}
+.toc ul,.toc-m ul{list-style:none;margin:0;padding:0}
+.toc ul.root{border-left:1px solid var(--reading-line)}
+.toc ul.nested,.toc-m ul.nested{padding-left:12px}
+a.outline-link{display:block;border-radius:4px;padding:4px 8px 4px 12px;text-decoration:none;color:var(--reading-muted);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+a.outline-link:hover{color:var(--reading-ink);background:var(--reading-hover)}
+.toc li{position:static}
+.toc .root>li{position:relative}
+.toc a[aria-current]{color:var(--reading-ink);font-weight:500}
+.toc a[aria-current]::before{content:"";position:absolute;left:-1px;width:2px;height:1.5em;background:var(--reading-link)}
+.toc-m{display:none;margin:16px 0;border:1px solid var(--reading-line);border-radius:4px}
+.toc-m summary{padding:8px 12px;font-size:13px;font-weight:500}
+.toc-m>ul{padding:8px 12px;border-top:1px solid var(--reading-line)}
+@media(max-width:1190px){
+  .layout{gap:24px;padding:32px 24px 64px}
+}
+@media(max-width:960px){
+  .layout,.layout:has(>.toc){display:block}
+  .doc{max-width:var(--reading-width);margin:auto}
+  .toc{display:none}
+  .toc-m{display:block}
+}
+@media(max-width:760px){
+  .bar{padding:0 16px}
+  .layout{padding:24px 16px 48px}
 }
 `

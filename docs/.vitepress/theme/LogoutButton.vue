@@ -15,20 +15,17 @@ const logout = () => (location.href = withBase('/__logout'))
 
 <style scoped>
 .logout {
-  margin-left: 8px;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--vp-c-border);
-  border-radius: 8px;
+  margin-left: 4px;
+  padding: 4px 8px;
+  border-radius: 4px;
   background: transparent;
   color: var(--vp-c-text-2);
-  font: 600 13px/30px var(--vp-font-family-base);
+  font: 500 13px/1.4 var(--vp-font-family-base);
   cursor: pointer;
 }
 .logout:hover {
-  color: var(--vp-c-brand-1);
-  border-color: transparent;
-  background: var(--vp-c-brand-soft);
+  color: var(--reading-ink);
+  background: var(--reading-hover);
 }
 .logout:focus-visible { outline: 2px solid var(--vp-c-brand-1); outline-offset: 2px; }
 </style>

@@ -160,9 +160,9 @@ textarea {
 .btn, .primary { flex: none; height: 28px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 600; }
 .btn { border: 1px solid var(--vp-c-border); background: transparent; color: var(--vp-c-text-2); }
 .btn:hover { color: var(--vp-c-brand-1); border-color: transparent; background: var(--vp-c-brand-soft); }
-.primary { border: 0; background: #a8dadc; color: #1a2332; }
-.primary:hover { background: #c5e8ea; }
-.primary:active { background: #206e6e; color: #f1faee; }
+.primary { border: 0; background: var(--vp-button-brand-bg); color: var(--vp-button-brand-text); }
+.primary:hover { background: var(--vp-button-brand-hover-bg); color: var(--vp-button-brand-hover-text); }
+.primary:active { background: var(--vp-button-brand-bg); color: var(--vp-button-brand-text); }
 button:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 640px) {
   .editor-mask { padding: 0; }
