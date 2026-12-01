@@ -575,7 +575,7 @@ body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 "DejaVu Sans",-
 .error{color:var(--err);margin-top:12px}
 .bar{position:sticky;top:0;display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border);background:var(--bg);font-weight:600;z-index:1}
 .bar .tag{margin-left:auto;font-size:12px;font-weight:600;color:var(--brand);border:0;border-radius:8px;padding:4px 10px;background:color-mix(in srgb,var(--brand) 16%,transparent);white-space:nowrap}
-.doc{max-width:750px;margin:0 auto;padding:32px 16px 96px;overflow-wrap:anywhere}
+.doc{max-width:clamp(750px,50vw,1152px);margin:0 auto;padding:32px 16px 96px;overflow-wrap:anywhere}
 .doc h1{font-size:30px;line-height:1.3;margin:8px 0 16px}
 .doc h2{font-size:23px;margin:40px 0 16px;padding-top:24px;border-top:1px solid var(--border)}
 .doc h3{font-size:19px;margin:28px 0 12px}
@@ -617,7 +617,7 @@ body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.7 "DejaVu Sans",-
 .toc-m a:hover{color:var(--brand)}
 @media (min-width:1280px){
 .layout{padding:0}
-.doc{width:750px;padding:32px 0 96px}
+.doc{padding:32px 0 96px}
 .toc-m{display:none}
 .toc{display:block;position:fixed;top:112px;left:calc(100% - 256px);width:224px;max-height:calc(100vh - 144px);overflow:auto;scrollbar-width:none;margin:0;padding:0;border:0}
 .toc::-webkit-scrollbar{display:none}

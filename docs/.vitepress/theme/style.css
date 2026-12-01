@@ -186,9 +186,9 @@
   color: var(--vp-c-text-3);
 }
 
-/* 语雀正文列是 750px，在左侧目录右侧留白里居中，不把段落拉满。 */
+/* 正文随视口宽度伸缩，超宽屏限制行长。 */
 #VPContent .VPDoc.has-aside .content .content-container {
-  max-width: 750px;
+  max-width: clamp(750px, 50vw, 1152px);
   margin-right: auto;
   margin-left: auto;
 }
