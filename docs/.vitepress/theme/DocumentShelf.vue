@@ -3,7 +3,12 @@ import { computed, ref, watch } from 'vue'
 import { useData, withBase } from 'vitepress'
 import type { DefaultTheme } from 'vitepress/theme'
 
-const props = defineProps<{ items: DefaultTheme.SidebarItem[] }>()
+type ShelfItem = Omit<DefaultTheme.SidebarItem, 'items'> & { modified?: number; items?: ShelfItem[] }
+const props = defineProps<{ items: ShelfItem[] }>()
+const modifiedTime = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
 const { page } = useData()
 const search = ref('')
 const filter = ref<HTMLInputElement>()
@@ -44,6 +49,9 @@ function clear() {
       <a v-for="doc in month.items" :key="doc.link" class="shelf-entry"
         :href="withBase(doc.link!)" :aria-current="current === doc.link ? 'page' : undefined">
         {{ doc.text }}
+        <time v-if="doc.modified != null" :datetime="new Date(doc.modified).toISOString()">
+          更新于 {{ modifiedTime.format(doc.modified) }}
+        </time>
       </a>
     </component>
     <div v-if="query && !count" class="shelf-empty" role="status">
@@ -73,6 +81,7 @@ details[open] > summary .vpi-chevron-right { transform: rotate(90deg); }
 .shelf-entry { position: relative; display: block; padding: 4px 8px 4px 28px; margin-top: 4px; border-radius: 4px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .shelf-entry:hover, .shelf-entry[aria-current], summary:hover { background: var(--reading-hover); color: var(--reading-ink); }
 .shelf-entry[aria-current] { font-weight: 500; }
+.shelf-entry time { display: block; color: var(--reading-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .shelf-entry:hover::before, .shelf-entry:focus-visible::before { content: '⠿'; position: absolute; left: 8px; color: var(--reading-muted); }
 .shelf-empty { margin-top: 16px; padding: 12px; font-size: 14px; border: 1px solid var(--reading-line); border-radius: 4px; overflow-wrap: anywhere; }
 .shelf-empty button { display: block; margin-top: 8px; color: var(--reading-link); }
