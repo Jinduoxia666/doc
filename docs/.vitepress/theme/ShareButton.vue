@@ -95,7 +95,7 @@ watch(() => page.value.relativePath, () => {
         <div v-if="share.public" class="row"><span>密码</span><span class="muted">公开，无需密码</span></div>
         <div v-else class="row"><span>密码</span><code>{{ share.password }}</code><button class="btn" @click="copy('pw', share.password!)">{{ copied === 'pw' ? '已复制' : '复制' }}</button></div>
         <div class="row actions">
-          <button v-if="!share.public" class="btn" @click="copy('all', `${share.url}\n访问密码：${share.password}`)">{{ copied === 'all' ? '已复制' : '复制链接和密码' }}</button>
+          <button v-if="!share.public" class="btn" @click="copy('all', `${page.title}\n${share.url}\n访问密码：${share.password}`)">{{ copied === 'all' ? '已复制' : '复制链接和密码' }}</button>
           <button v-if="!share.public" class="btn" :disabled="busy" @click="reset">重置密码</button>
           <button class="btn" :disabled="busy" @click="setPublic(!share.public)">{{ share.public ? '恢复密码访问' : '设为公开' }}</button>
           <button class="btn danger" :disabled="busy" @click="revoke">取消分享</button>
