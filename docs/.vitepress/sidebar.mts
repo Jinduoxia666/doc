@@ -105,7 +105,7 @@ function byMonth(dir: string, urlBase: string, gitTimes: Map<string, number>): a
       groups.push(g)
     }
     const title = readTitle(d.file)
-    g.items.push({ text: title, docFooterText: escapeHtml(title), created: day, link: d.link })
+    g.items.push({ text: title, docFooterText: escapeHtml(title), created: day, modified: fs.statSync(d.file).mtimeMs, link: d.link })
   }
   return groups
 }
@@ -121,11 +121,20 @@ export function buildSidebar() {
       { text: label, link: hasIndex ? `/${dir}/` : undefined, items: byMonth(abs, `/${dir}/`, gitTimes) },
     ]
   }
+  const allDocs = Object.values(sidebar).flat()
+    .flatMap(category => category.items)
+    .flatMap(month => month.items)
+    .sort((a, b) => b.modified - a.modified || a.link.localeCompare(b.link))
+  sidebar['/all/'] = [{
+    text: '全部文档',
+    link: '/all/',
+    items: [{ items: allDocs }],
+  }]
   return sidebar
 }
 
 export function buildNav() {
-  return Object.entries(sections).map(([dir, label]) => ({
+  return Object.entries({ all: '全部', ...sections }).map(([dir, label]) => ({
     text: label,
     link: `/${dir}/`,
     activeMatch: `^/${dir}/`,

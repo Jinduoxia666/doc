@@ -34,9 +34,9 @@ function clear() {
       <span v-else>{{ category.text }}目录</span>
       <span>{{ count }}</span>
     </header>
-    <details v-for="month in groups" :key="month.text" class="shelf-month"
-      :open="!!query || !month.collapsed || month.items.some(doc => doc.link === current)">
-      <summary>
+    <component v-for="month in groups" :key="month.text" :is="month.text ? 'details' : 'div'" class="shelf-month"
+      :open="month.text && (!!query || !month.collapsed || month.items.some(doc => doc.link === current))">
+      <summary v-if="month.text">
         <span aria-hidden="true" class="vpi-chevron-right" />
         {{ month.text?.replace(/^(\d{4})-(\d{2})$/, '$1 年 $2 月') }}
         <span class="count">{{ month.items.length }}</span>
@@ -45,7 +45,7 @@ function clear() {
         :href="withBase(doc.link!)" :aria-current="current === doc.link ? 'page' : undefined">
         {{ doc.text }}
       </a>
-    </details>
+    </component>
     <div v-if="query && !count" class="shelf-empty" role="status">
       没有找到“{{ search.trim() }}”
       <button type="button" @click="clear">清空筛选</button>
